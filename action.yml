@@ -1,0 +1,135 @@
+name: Rivex Dockerfile Hardener
+description: >
+  Hardens a Dockerfile using the Rivex API. Credentials (api-key, token) are passed
+  as CLI flags. Supply each credential as a GitHub Secret (e.g. secrets.RIVEX_API_KEY)
+  to avoid exposing credentials in plain text in workflow logs. See ps-argv exposure
+  note in the composite step body for details on the accepted security trade-off.
+
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  dockerfile:
+    description: 'Path to the Dockerfile to harden, relative to the workspace root.'
+    required: false
+    default: 'Dockerfile'
+  output:
+    description: 'Path to write the hardened Dockerfile. Defaults to alongside the input with .hardened appended.'
+    required: false
+    default: 'Dockerfile.hardened'
+  api-url:
+    description: 'Base URL of the Rivex API. Defaults to the production endpoint.'
+    required: false
+    default: 'https://api.rivexsecurity.com'
+  api-key:
+    description: 'API key passed as --api-key to the CLI. Supply as a GitHub Secret (e.g. RIVEX_API_KEY).'
+    required: false
+    default: ''
+  token:
+    description: 'JWT bearer token passed as --token to the CLI. Supply as a GitHub Secret (e.g. RIVEX_TOKEN).'
+    required: false
+    default: ''
+  fail-on:
+    description: 'Severity threshold passed as --fail-on to the CLI. Values: critical|high|medium|low|none.'
+    required: false
+    default: 'none'
+  attest:
+    description: >
+      When 'true', generates a SLSA Provenance v1 attestation for the hardened Dockerfile
+      using actions/attest-build-provenance@v2. The caller must grant
+      permissions: { id-token: write, attestations: write } at workflow or job scope.
+    required: false
+    default: 'false'
+  scan-backend:
+    description: 'CVE scanner backend for post-harden image scan. Values: trivy|scout|none.'
+    required: false
+    default: 'none'
+  image-ref:
+    description: 'Docker image reference to scan when scan-backend is scout or trivy. Required when scan-backend != none.'
+    required: false
+    default: ''
+  registry-auth:
+    description: >
+      Registry credentials for private base images, one host=username:secret per line.
+      Passed to the CLI only as the RIVEX_REGISTRY_AUTH environment variable.
+      Prefer short-lived tokens (for example the workflow's GITHUB_TOKEN for ghcr.io).
+    required: false
+    default: ''
+
+outputs:
+  hardened-dockerfile:
+    description: 'Path to the written hardened Dockerfile (the resolved inputs.output value).'
+    value: '${{ inputs.output }}'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: '1.26.3'
+        cache: true
+
+    - name: Build rivex CLI
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: go build -o "$RUNNER_TEMP/rivex" .
+
+    - name: Run rivex harden
+      shell: bash
+      # Inputs reach the script only as environment variables, never pasted into it: a value
+      # holding quotes or $(...) stays data instead of becoming shell code.
+      env:
+        RIVEX_REGISTRY_AUTH: ${{ inputs.registry-auth }}
+        DOCKERFILE: ${{ inputs.dockerfile }}
+        OUTPUT: ${{ inputs.output }}
+        API_URL: ${{ inputs.api-url }}
+        API_KEY: ${{ inputs.api-key }}
+        TOKEN: ${{ inputs.token }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        # SECURITY: Credentials are passed as CLI flags (--api-key, --token), which means
+        # they are visible in /proc/<pid>/cmdline for the lifetime of the rivex process.
+        # This is a documented accepted risk from the Feature #19 security audit. Mitigate
+        # by supplying each credential as a GitHub Secret (e.g. RIVEX_API_KEY), which
+        # GitHub masks in workflow logs.
+
+        ARGS=("$RUNNER_TEMP/rivex" harden --api-url "$API_URL" --output "$OUTPUT" --fail-on "$FAIL_ON")
+
+        [ -n "$API_KEY" ] && ARGS+=(--api-key "$API_KEY")
+        [ -n "$TOKEN" ] && ARGS+=(--token "$TOKEN")
+
+        ARGS+=("$DOCKERFILE")
+
+        "${ARGS[@]}"
+
+    - name: Attest hardened Dockerfile provenance
+      if: inputs.attest == 'true'
+      uses: actions/attest-build-provenance@v2
+      with:
+        subject-path: ${{ inputs.output }}
+
+    - name: Run Docker Scout CVE scan
+      if: ${{ inputs.scan-backend == 'scout' && inputs.image-ref != '' }}
+      shell: bash
+      env:
+        IMAGE_REF: ${{ inputs.image-ref }}
+      run: |
+        # Install Docker Scout plugin (idempotent — skip if already present)
+        if ! docker scout version > /dev/null 2>&1; then
+          curl -fsSL https://raw.githubusercontent.com/docker/scout-cli/v1.14.0/install.sh | sh -s --
+        fi
+        docker scout cves \
+          --format sarif \
+          --only-severity critical,high,medium,low \
+          --exit-code=0 \
+          -- "$IMAGE_REF" > scout-results.sarif
+
+    - name: Upload Scout SARIF
+      if: ${{ inputs.scan-backend == 'scout' && inputs.image-ref != '' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: scout-sarif
+        path: scout-results.sarif
+        if-no-files-found: warn
