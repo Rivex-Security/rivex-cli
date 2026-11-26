@@ -1,9 +1,9 @@
 name: Rivex Dockerfile Hardener
 description: >
-  Hardens a Dockerfile using the Rivex API. Credentials (api-key, token) are passed
-  as CLI flags. Supply each credential as a GitHub Secret (e.g. secrets.RIVEX_API_KEY)
-  to avoid exposing credentials in plain text in workflow logs. See ps-argv exposure
-  note in the composite step body for details on the accepted security trade-off.
+  Hardens a Dockerfile using the Rivex API. The api-key reaches the CLI as the
+  RIVEX_API_KEY environment variable; token is passed as a CLI flag. Supply each
+  credential as a GitHub Secret (e.g. secrets.RIVEX_API_KEY) to avoid exposing it in
+  plain text in workflow logs. See the note in the composite step body.
 
 branding:
   icon: "shield"
@@ -23,7 +23,7 @@ inputs:
     required: false
     default: 'https://api.rivexsecurity.com'
   api-key:
-    description: 'API key passed as --api-key to the CLI. Supply as a GitHub Secret (e.g. RIVEX_API_KEY).'
+    description: 'API key, passed to the CLI as RIVEX_API_KEY. Supply as a GitHub Secret (e.g. RIVEX_API_KEY).'
     required: false
     default: ''
   token:
@@ -85,19 +85,16 @@ runs:
         DOCKERFILE: ${{ inputs.dockerfile }}
         OUTPUT: ${{ inputs.output }}
         API_URL: ${{ inputs.api-url }}
-        API_KEY: ${{ inputs.api-key }}
+        RIVEX_API_KEY: ${{ inputs.api-key }}
         TOKEN: ${{ inputs.token }}
         FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        # SECURITY: Credentials are passed as CLI flags (--api-key, --token), which means
-        # they are visible in /proc/<pid>/cmdline for the lifetime of the rivex process.
-        # This is a documented accepted risk from the Feature #19 security audit. Mitigate
-        # by supplying each credential as a GitHub Secret (e.g. RIVEX_API_KEY), which
-        # GitHub masks in workflow logs.
+        # SECURITY: the API key reaches the CLI as RIVEX_API_KEY, never as a flag, so it stays out of
+        # /proc/<pid>/cmdline. --token is still a flag (an accepted risk from the Feature #19
+        # security audit); supply it as a GitHub Secret, which GitHub masks in workflow logs.
 
         ARGS=("$RUNNER_TEMP/rivex" harden --api-url "$API_URL" --output "$OUTPUT" --fail-on "$FAIL_ON")
 
-        [ -n "$API_KEY" ] && ARGS+=(--api-key "$API_KEY")
         [ -n "$TOKEN" ] && ARGS+=(--token "$TOKEN")
 
         ARGS+=("$DOCKERFILE")

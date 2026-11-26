@@ -49,6 +49,9 @@ type registryAuthEntry struct {
 // visible to other processes).
 const registryAuthEnv = "RIVEX_REGISTRY_AUTH"
 
+// apiKeyEnv supplies the API key when neither --api-key nor --token is given.
+const apiKeyEnv = "RIVEX_API_KEY"
+
 // parseRegistryAuth parses whitespace-separated host=username:secret entries (Feature #219).
 // Errors name only the entry number, never any part of the value.
 func parseRegistryAuth(s string) ([]registryAuthEntry, error) {
@@ -245,6 +248,9 @@ func newHardenCmd() *cobra.Command {
 			// B15/B16/B17/B18: Determine auth headers.
 			apiKey, _ := cmd.Root().PersistentFlags().GetString("api-key")
 			token, _ := cmd.Root().PersistentFlags().GetString("token")
+			if apiKey == "" && token == "" {
+				apiKey = os.Getenv(apiKeyEnv) // flags win; the env var keeps the key off the command line
+			}
 
 			// B14: Encode the request body.
 			req21 := hardenRequest{Dockerfile: dockerfileContent, RegistryAuth: registryAuth}

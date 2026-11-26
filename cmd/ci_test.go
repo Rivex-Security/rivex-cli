@@ -243,7 +243,7 @@ func TestB11_CIInit_Gitlab_StdoutContainsSnippetSubstrings(t *testing.T) {
 		{"GL-3", "wget -q https://github.com/Rivex-Security/rivex-cli/releases/latest/download/rivex_linux_amd64 https://github.com/Rivex-Security/rivex-cli/releases/latest/download/checksums.txt"},
 		{"GL-3b", `grep ' rivex_linux_amd64$' checksums.txt | sha256sum -c -`},
 		{"GL-4", "./rivex harden Dockerfile -o Dockerfile.hardened"},
-		{"GL-5", "$RIVEX_API_KEY"},
+		{"GL-5", "RIVEX_API_KEY"},
 		{"GL-6", "https://api.rivexsecurity.com"},
 	}
 	for _, c := range checks {
@@ -318,7 +318,7 @@ func TestB14_CIInit_Bitbucket_StdoutContainsSnippetSubstrings(t *testing.T) {
 		{"BB-3", "wget -q https://github.com/Rivex-Security/rivex-cli/releases/latest/download/rivex_linux_amd64 https://github.com/Rivex-Security/rivex-cli/releases/latest/download/checksums.txt"},
 		{"BB-3b", `grep ' rivex_linux_amd64$' checksums.txt | sha256sum -c -`},
 		{"BB-4", "./rivex harden Dockerfile -o Dockerfile.hardened"},
-		{"BB-5", "$RIVEX_API_KEY"},
+		{"BB-5", "RIVEX_API_KEY"},
 		{"BB-6", "https://api.rivexsecurity.com"},
 	}
 	for _, c := range checks {
@@ -712,14 +712,11 @@ func TestE9_CIInit_SnippetBytesEndWithSingleNewline(t *testing.T) {
 
 // TestF64_CIInit_NoHijackableFetch: no platform snippet fetches code via `go install`, a git clone or the
 // old domain. Each downloads the released binary from the public repo, checks it against the release's
-// checksums.txt, then hardens, in that order.
+// checksums.txt, then hardens, in that order, with the key from RIVEX_API_KEY.
 func TestF64_CIInit_NoHijackableFetch(t *testing.T) {
 	download := "wget -q https://github.com/Rivex-Security/rivex-cli/releases/latest/download/rivex_linux_amd64 https://github.com/Rivex-Security/rivex-cli/releases/latest/download/checksums.txt"
 	check := `grep ' rivex_linux_amd64$' checksums.txt | sha256sum -c -`
-	for platform, key := range map[string]string{
-		"gitlab": `"$RIVEX_API_KEY"`, "jenkins": `"$RIVEX_API_KEY"`,
-		"azure": `"$(RIVEX_API_KEY)"`, "bitbucket": `"$RIVEX_API_KEY"`,
-	} {
+	for _, platform := range []string{"gitlab", "jenkins", "azure", "bitbucket"} {
 		t.Run(platform, func(t *testing.T) {
 			stdout, _, err := runCI(t, "init", "--platform", platform)
 			if exitCode(err) != 0 {
@@ -733,7 +730,11 @@ func TestF64_CIInit_NoHijackableFetch(t *testing.T) {
 			if strings.Count(stdout, "github.com/") != strings.Count(stdout, "github.com/Rivex-Security/rivex-cli/") {
 				t.Errorf("snippet may only fetch from github.com/Rivex-Security/rivex-cli:\n%s", stdout)
 			}
-			harden := "./rivex harden Dockerfile -o Dockerfile.hardened --api-key " + key + " --api-url https://api.rivexsecurity.com"
+			// The key comes from RIVEX_API_KEY, never a flag, so it stays off the command line.
+			harden := "./rivex harden Dockerfile -o Dockerfile.hardened --api-url https://api.rivexsecurity.com"
+			if strings.Contains(stdout, "--api-key") {
+				t.Errorf("snippet must not pass --api-key:\n%s", stdout)
+			}
 			id, ic, ih := strings.Index(stdout, download), strings.Index(stdout, check), strings.Index(stdout, harden)
 			if id < 0 || ic < 0 || ih < 0 {
 				t.Fatalf("missing download(%d)/check(%d)/harden(%d) line in:\n%s", id, ic, ih, stdout)

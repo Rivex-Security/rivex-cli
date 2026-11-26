@@ -19,7 +19,7 @@ func NewRootCmd() *cobra.Command {
 		Version: Version,
 	}
 	root.PersistentFlags().String("api-url", "https://api.rivexsecurity.com", "Base URL of the Rivex API")
-	root.PersistentFlags().String("api-key", "", "API key; sent as X-API-Key header when non-empty")
+	root.PersistentFlags().String("api-key", "", "API key; sent as X-API-Key header when non-empty (default: $RIVEX_API_KEY, unless --token is set)")
 	root.PersistentFlags().String("token", "", "JWT token; sent as Authorization: Bearer <token> when non-empty and --api-key is empty")
 	root.PersistentFlags().Duration("timeout", 30*time.Second, "request timeout for API calls")
 	root.AddCommand(newHardenCmd())

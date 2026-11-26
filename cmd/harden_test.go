@@ -511,6 +511,7 @@ func TestB17_BothApiKeyAndToken_OnlyXApiKeyHeaderSent(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestB18_NoAuth_NoAuthHeaders(t *testing.T) {
+	t.Setenv("RIVEX_API_KEY", "")
 	var gotXApiKey, gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotXApiKey = r.Header.Get("X-API-Key")

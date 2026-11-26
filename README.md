@@ -26,7 +26,7 @@ Create an API key in the Rivex app (API keys page), then:
 
 ```sh
 export RIVEX_API_KEY='<your-api-key>'
-rivex --api-key "$RIVEX_API_KEY" harden Dockerfile > Dockerfile.hardened
+rivex harden Dockerfile > Dockerfile.hardened
 ```
 
 The hardened Dockerfile goes to standard output and the findings to standard error. To fail a CI job on findings, add `--fail-on high` (exit code 4). `rivex ci init --platform gitlab` prints a ready-made CI configuration.

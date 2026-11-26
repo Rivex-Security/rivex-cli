@@ -14,16 +14,16 @@ import (
 // No git clone, no `go install` (F64). Release asset names carry no version, so
 // releases/latest/download always resolves.
 //
-// Coupling note: the snippets reference `rivex harden Dockerfile -o Dockerfile.hardened`.
-// If harden's flag surface changes (e.g., --api-key renamed), these snippet strings must
-// be updated in lockstep.
+// Coupling note: the snippets reference `rivex harden Dockerfile -o Dockerfile.hardened` and
+// rely on harden reading the key from RIVEX_API_KEY. If either changes, these snippet strings
+// must be updated in lockstep.
 const gitlabSnippet = `rivex-harden:
   image: alpine:3.20
   script:
     - wget -q https://github.com/Rivex-Security/rivex-cli/releases/latest/download/rivex_linux_amd64 https://github.com/Rivex-Security/rivex-cli/releases/latest/download/checksums.txt
     - grep ' rivex_linux_amd64$' checksums.txt | sha256sum -c -
     - chmod +x rivex_linux_amd64 && mv rivex_linux_amd64 rivex
-    - ./rivex harden Dockerfile -o Dockerfile.hardened --api-key "$RIVEX_API_KEY" --api-url https://api.rivexsecurity.com
+    - ./rivex harden Dockerfile -o Dockerfile.hardened --api-url https://api.rivexsecurity.com
   # Set RIVEX_API_KEY in Settings > CI/CD > Variables (masked)
 `
 
@@ -37,7 +37,7 @@ const jenkinsSnippet = `stage('Rivex Harden') {
                 wget -q https://github.com/Rivex-Security/rivex-cli/releases/latest/download/rivex_linux_amd64 https://github.com/Rivex-Security/rivex-cli/releases/latest/download/checksums.txt
                 grep ' rivex_linux_amd64$' checksums.txt | sha256sum -c -
                 chmod +x rivex_linux_amd64 && mv rivex_linux_amd64 rivex
-                ./rivex harden Dockerfile -o Dockerfile.hardened --api-key "$RIVEX_API_KEY" --api-url https://api.rivexsecurity.com
+                ./rivex harden Dockerfile -o Dockerfile.hardened --api-url https://api.rivexsecurity.com
             '''
         }
     }
@@ -48,8 +48,10 @@ const azureSnippet = `- script: |
     wget -q https://github.com/Rivex-Security/rivex-cli/releases/latest/download/rivex_linux_amd64 https://github.com/Rivex-Security/rivex-cli/releases/latest/download/checksums.txt
     grep ' rivex_linux_amd64$' checksums.txt | sha256sum -c -
     chmod +x rivex_linux_amd64 && mv rivex_linux_amd64 rivex
-    ./rivex harden Dockerfile -o Dockerfile.hardened --api-key "$(RIVEX_API_KEY)" --api-url https://api.rivexsecurity.com
+    ./rivex harden Dockerfile -o Dockerfile.hardened --api-url https://api.rivexsecurity.com
   displayName: 'Rivex Harden'
+  env:
+    RIVEX_API_KEY: $(RIVEX_API_KEY) # secret variables reach a script only through env
   # Set RIVEX_API_KEY as a secret pipeline variable in Azure DevOps
 `
 
@@ -62,7 +64,7 @@ const bitbucketSnippet = `pipelines:
           - wget -q https://github.com/Rivex-Security/rivex-cli/releases/latest/download/rivex_linux_amd64 https://github.com/Rivex-Security/rivex-cli/releases/latest/download/checksums.txt
           - grep ' rivex_linux_amd64$' checksums.txt | sha256sum -c -
           - chmod +x rivex_linux_amd64 && mv rivex_linux_amd64 rivex
-          - ./rivex harden Dockerfile -o Dockerfile.hardened --api-key "$RIVEX_API_KEY" --api-url https://api.rivexsecurity.com
+          - ./rivex harden Dockerfile -o Dockerfile.hardened --api-url https://api.rivexsecurity.com
         # Set RIVEX_API_KEY in Repository Settings > Repository variables
 `
 
