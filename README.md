@@ -45,6 +45,6 @@ The inputs are listed in [`action.yml`](action.yml).
 
 ## About this repository
 
-This repository is published from Rivex's main repository; changes are made there and exported here. Issues and pull requests are welcome: we port accepted changes back.
+This repository is published from Rivex's main repository; changes are made there and exported here. Issues are welcome, and changes are proposed in an issue: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Licensed under the [Apache License 2.0](LICENSE).
