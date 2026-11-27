@@ -8,14 +8,20 @@ The full guide is at [rivexsecurity.com/docs/cli](https://rivexsecurity.com/docs
 
 Download the binary for your system from the [latest release](https://github.com/Rivex-Security/rivex-cli/releases/latest), make it executable and put it on your `PATH`.
 
-Every release has a `checksums.txt` signed with Sigstore. To check a download:
+Every release has a `checksums.txt`. To check a download, run this in the folder that holds it:
+
+```sh
+sha256sum --check --ignore-missing checksums.txt      # Linux
+shasum -a 256 --check --ignore-missing checksums.txt  # macOS
+```
+
+The checksums prove the file arrived intact. To also prove they come from this repository's release workflow, which we recommend in CI, check their [Sigstore](https://www.sigstore.dev) signature with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```sh
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.sigstore.json \
   --certificate-identity-regexp '^https://github.com/Rivex-Security/rivex-cli/.github/workflows/release.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-sha256sum --check --ignore-missing checksums.txt
 ```
 
 With Go installed, you can also run `go install github.com/Rivex-Security/rivex-cli@latest`.
