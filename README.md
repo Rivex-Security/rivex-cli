@@ -26,6 +26,10 @@ cosign verify-blob checksums.txt \
 
 With Go installed, you can also run `go install github.com/Rivex-Security/rivex-cli@latest`.
 
+## Update
+
+`rivex update` installs the latest release in place of the binary you run; `rivex update --check` only prints the current and the latest version. It downloads from `github.com` over HTTPS only, follows redirects only to GitHub's download servers (`release-assets.githubusercontent.com`, `objects.githubusercontent.com`), and replaces the binary only when its SHA-256 matches `checksums.txt`. It sends no API key or token, and never runs `sudo`: when it can't write the binary's directory, it prints the commands to install by hand. It does not check the Sigstore signature of `checksums.txt`. `checksums.txt` comes from the same release as the binary, so the check catches a corrupted or incomplete download, not a tampered release; for that, download the release by hand and run the `cosign` command above. A binary built with `go install` reports the version `dev` and is updated by running `go install` again.
+
 ## Use
 
 Create an API key in the Rivex app (API keys page), then:

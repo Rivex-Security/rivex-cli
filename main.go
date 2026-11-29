@@ -9,6 +9,7 @@ import (
 )
 
 func main() {
+	cmd.RemoveStaleUpdate()
 	root := cmd.NewRootCmd()
 	if err := root.Execute(); err != nil {
 		var exitErr *cmd.ExitError

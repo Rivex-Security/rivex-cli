@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,9 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -36,6 +39,8 @@ type hardenRequest struct {
 	Context    json.RawMessage `json:"context,omitempty"`   // Feature #116 — raw bytes from --context-file
 
 	RegistryAuth []registryAuthEntry `json:"registry_auth,omitempty"` // Feature #219 — from RIVEX_REGISTRY_AUTH
+	BuildContext string              `json:"build_context,omitempty"` // Feature #228 — base64 gzip tar from --build-context
+	VerifyBuild  bool                `json:"verify_build"`            // Feature #230 — always sent
 }
 
 // registryAuthEntry mirrors api/models/registry_credential.py RegistryAuthEntry (Feature #219).
@@ -51,6 +56,40 @@ const registryAuthEnv = "RIVEX_REGISTRY_AUTH"
 
 // apiKeyEnv supplies the API key when neither --api-key nor --token is given.
 const apiKeyEnv = "RIVEX_API_KEY"
+
+// verifyBuildEnv sets the --verify-build default for a shell or a CI job (Feature #230).
+const verifyBuildEnv = "RIVEX_VERIFY_BUILD"
+
+// inCI reports whether harden runs in a CI job: CI set to a true value (GitHub Actions, GitLab,
+// CircleCI, Bitbucket, Buildkite, Travis), TF_BUILD (Azure Pipelines) or JENKINS_URL (Jenkins).
+func inCI() bool {
+	if ci, err := strconv.ParseBool(os.Getenv("CI")); err == nil && ci {
+		return true
+	}
+	return os.Getenv("TF_BUILD") != "" || os.Getenv("JENKINS_URL") != ""
+}
+
+// resolveVerifyBuild applies the precedence --verify-build, then RIVEX_VERIFY_BUILD, then CI detection
+// (off in CI, on by hand). Detection only saves the customer's allowance; the API enforces it.
+func resolveVerifyBuild(cmd *cobra.Command, flag bool) (bool, error) {
+	if cmd.Flags().Changed("verify-build") {
+		return flag, nil
+	}
+	if v := os.Getenv(verifyBuildEnv); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return false, fmt.Errorf("%s must be true or false", verifyBuildEnv)
+		}
+		return b, nil
+	}
+	return !inCI(), nil
+}
+
+// Skipped-build texts after "Build verification: " (Feature #230). The web app prints the first one.
+const (
+	skippedText   = "not run — skipped for this run."
+	skippedCIText = "not run — skipped in CI. To build it in the sandbox, add --verify-build (uses one of this month's verified builds)."
+)
 
 // parseRegistryAuth parses whitespace-separated host=username:secret entries (Feature #219).
 // Errors name only the entry number, never any part of the value.
@@ -87,14 +126,18 @@ type hardenResponse struct {
 	VerificationStatus      *string   `json:"verification_status"`
 	VerificationOfflineLine *int      `json:"verification_offline_line"`
 	VerificationOfflineHost *string   `json:"verification_offline_host"`
-	Sbom                    *string   `json:"sbom"`
-	SbomError               *string   `json:"sbom_error"`
-	SbomStatus              *string   `json:"sbom_status"`
-	SbomDetail              *string   `json:"sbom_detail"`
-	Attestation             *string   `json:"attestation"`
-	AttestationError        *string   `json:"attestation_error"`
-	DisabledRules           []string  `json:"disabled_rules"` // Feature #21
-	ContextDigest           *string   `json:"context_digest"` // Feature #116
+	VerificationContextLine *int      `json:"verification_context_line"` // Feature #228
+	// Feature #229: set when this month's verified builds are used up (N of N), with the renewal date.
+	VerificationAllowanceLimit    *int     `json:"verification_allowance_limit"`
+	VerificationAllowanceRenewsOn *string  `json:"verification_allowance_renews_on"`
+	Sbom                          *string  `json:"sbom"`
+	SbomError                     *string  `json:"sbom_error"`
+	SbomStatus                    *string  `json:"sbom_status"`
+	SbomDetail                    *string  `json:"sbom_detail"`
+	Attestation                   *string  `json:"attestation"`
+	AttestationError              *string  `json:"attestation_error"`
+	DisabledRules                 []string `json:"disabled_rules"` // Feature #21
+	ContextDigest                 *string  `json:"context_digest"` // Feature #116
 }
 
 var sbomSizeRe = regexp.MustCompile(`^\d+ MB compressed$`)
@@ -119,6 +162,20 @@ func sbomTooLargeText(detail *string) string {
 	return text
 }
 
+// hardenDefaultTimeout is how long `rivex harden` waits when --timeout is not set (Feature #228):
+// build verification starts a sandbox worker (40–70 s) and builds the image, so 30 s gives up on
+// every verifying run. The server's own budget is just under 10 minutes.
+const hardenDefaultTimeout = 10 * time.Minute
+
+// hardenTimeout is the explicit --timeout, else hardenDefaultTimeout.
+func hardenTimeout(root *cobra.Command) time.Duration {
+	if !root.PersistentFlags().Changed("timeout") {
+		return hardenDefaultTimeout
+	}
+	t, _ := root.PersistentFlags().GetDuration("timeout")
+	return t
+}
+
 // severityRank maps severity names to numeric ranks for threshold comparisons.
 // Higher number = higher severity.
 var severityRank = map[string]int{
@@ -134,11 +191,15 @@ func newHardenCmd() *cobra.Command {
 	var failOn string
 	var policyID string
 	var contextFile string
+	var buildContextDir string
+	var verifyBuild bool
 
 	cmd := &cobra.Command{
 		Use:   "harden [flags] <path | ->",
 		Short: "Harden a Dockerfile via the Rivex API",
 		Long: "Harden a Dockerfile via the Rivex API.\n\n" +
+			"Build verification: on by default, off in CI (CI, TF_BUILD or JENKINS_URL set). RIVEX_VERIFY_BUILD=true|false\n" +
+			"sets the default; --verify-build[=true|false] wins over both. Each build uses one of this month's verified builds.\n\n" +
 			"Private registries: set RIVEX_REGISTRY_AUTH to whitespace-separated host=username:secret entries\n" +
 			"(short-lived tokens preferred). It is read from the environment only; the secret never goes on argv.",
 		SilenceUsage: true,
@@ -158,7 +219,7 @@ func newHardenCmd() *cobra.Command {
 			}
 
 			// B65_05: Validate --timeout > 0 before any I/O.
-			timeout, _ := cmd.Root().PersistentFlags().GetDuration("timeout")
+			timeout := hardenTimeout(cmd.Root())
 			if timeout <= 0 {
 				fmt.Fprintln(stderr, "error: --timeout must be greater than zero")
 				return &ExitError{Code: 1, Err: fmt.Errorf("--timeout must be greater than zero")}
@@ -186,6 +247,14 @@ func newHardenCmd() *cobra.Command {
 				fmt.Fprintf(stderr, "error: %v\n", authErr)
 				cmd.SilenceErrors = true // spec L3: stderr is exactly this one line
 				return &ExitError{Code: 1, Err: authErr}
+			}
+
+			// Feature #230: flag, then RIVEX_VERIFY_BUILD, then CI detection; before reading any file.
+			verify, verifyErr := resolveVerifyBuild(cmd, verifyBuild)
+			if verifyErr != nil {
+				fmt.Fprintf(stderr, "error: %v\n", verifyErr)
+				cmd.SilenceErrors = true
+				return &ExitError{Code: 1, Err: verifyErr}
 			}
 
 			// B8/B9: Read Dockerfile content from file or stdin.
@@ -238,6 +307,27 @@ func newHardenCmd() *cobra.Command {
 				contextBytes = json.RawMessage(raw)
 			}
 
+			// Feature #228: pack --build-context DIR (the project files) for build verification.
+			var buildContext string
+			if buildContextDir != "" && !verify {
+				fmt.Fprintln(stderr, "Build context not sent: build verification is off for this run.")
+			}
+			if buildContextDir != "" && verify {
+				archive, files, packErr := packBuildContext(buildContextDir, args[0])
+				var tooLarge *tooLargeError
+				if errors.As(packErr, &tooLarge) {
+					fmt.Fprintf(stderr, "error: the build context in %s is %.1f MiB compressed, over the %d MiB limit; add a .dockerignore that leaves out files the build doesn't need, such as .git and node_modules\n",
+						buildContextDir, float64(tooLarge.size)/mib, buildContextMaxBytes/mib)
+					return &ExitError{Code: 2, Err: packErr}
+				}
+				if packErr != nil {
+					fmt.Fprintf(stderr, "error: cannot read build context %q: %v\n", buildContextDir, packErr)
+					return &ExitError{Code: 1, Err: packErr}
+				}
+				fmt.Fprintf(stderr, "Sending build context: %d files, %.1f MiB (after .dockerignore)\n", files, float64(len(archive))/mib)
+				buildContext = base64.StdEncoding.EncodeToString(archive)
+			}
+
 			// B13: Normalize trailing slash and construct the target URL.
 			targetURL := strings.TrimRight(apiURL, "/") + "/v1/harden"
 
@@ -253,7 +343,7 @@ func newHardenCmd() *cobra.Command {
 			}
 
 			// B14: Encode the request body.
-			req21 := hardenRequest{Dockerfile: dockerfileContent, RegistryAuth: registryAuth}
+			req21 := hardenRequest{Dockerfile: dockerfileContent, RegistryAuth: registryAuth, BuildContext: buildContext, VerifyBuild: verify}
 			if policyID != "" {
 				req21.PolicyID = &policyID
 			}
@@ -345,7 +435,20 @@ func newHardenCmd() *cobra.Command {
 
 			// B25: Write supply-chain status to stderr.
 			fmt.Fprintln(stderr, "\n--- Supply Chain ---")
-			if result.VerificationStatus != nil && *result.VerificationStatus == "not_verifiable_offline" {
+			if result.VerificationStatus != nil && *result.VerificationStatus == "skipped" {
+				// Feature #230: the run asked for no build. Not a failure; the exit code is unchanged.
+				if inCI() {
+					fmt.Fprintln(stderr, "Build verification: "+skippedCIText)
+				} else {
+					fmt.Fprintln(stderr, "Build verification: "+skippedText)
+				}
+			} else if result.VerificationStatus != nil && *result.VerificationStatus == "allowance_used" {
+				// Feature #229: no build left this month. Not a failure; the exit code is unchanged.
+				fmt.Fprintln(stderr, "Build verification: "+allowanceUsedText(result.VerificationAllowanceLimit, result.VerificationAllowanceRenewsOn))
+			} else if result.VerificationStatus != nil && *result.VerificationStatus == "needs_build_context" {
+				// Feature #228: the Dockerfile copies project files the request did not carry. Not a failure.
+				fmt.Fprintln(stderr, "Build verification: "+contextLineText(result.VerificationContextLine, result.HardenedDockerfile))
+			} else if result.VerificationStatus != nil && *result.VerificationStatus == "not_verifiable_offline" {
 				// Feature #202: the sandbox has no internet and a step needs a host with no cache.
 				if result.VerificationOfflineLine != nil && result.VerificationOfflineHost != nil && *result.VerificationOfflineHost != "" {
 					fmt.Fprintf(stderr, "Build verified: not verifiable offline (line %d: %s has no offline cache)\n",
@@ -409,6 +512,24 @@ func newHardenCmd() *cobra.Command {
 	cmd.Flags().StringVar(&failOn, "fail-on", "none", "Exit 4 if any finding severity meets or exceeds this threshold (critical|high|medium|low|none)")
 	cmd.Flags().StringVar(&policyID, "policy-id", "", "Policy ID (UUID) to apply when hardening")
 	cmd.Flags().StringVar(&contextFile, "context-file", "", "Path to a JSON file with the deployment context (see https://rivexsecurity.com/docs/context)")
+	cmd.Flags().StringVar(&buildContextDir, "build-context", "", "Project folder to send for build verification, honoring its .dockerignore (not the deployment context: see --context-file)")
+	cmd.Flags().BoolVar(&verifyBuild, "verify-build", true, "Build the hardened Dockerfile in the sandbox; off in CI unless set, RIVEX_VERIFY_BUILD sets the default. Each build uses one of this month's verified builds")
 
 	return cmd
+}
+
+// allowanceUsedText is the allowance_used text after "Build verification: " (Feature #229).
+// The web app (web/app/artifact-status.js) prints the same text.
+func allowanceUsedText(limit *int, renewsOn *string) string {
+	text := "not run — this month's verified builds are used up"
+	if limit != nil && *limit >= 0 {
+		text += fmt.Sprintf(" (%d of %d)", *limit, *limit)
+	}
+	text += "."
+	if renewsOn != nil {
+		if d, err := time.Parse("2006-01-02", *renewsOn); err == nil {
+			text += " They renew on " + d.Format("January 2, 2006") + "."
+		}
+	}
+	return text
 }

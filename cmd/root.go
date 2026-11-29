@@ -8,8 +8,9 @@ import (
 )
 
 // Version is printed by `rivex --version`. Release builds set it with
-// -ldflags "-X <module>/cmd.Version=<tag>"; a plain `go build` keeps this default.
-var Version = "0.1.0"
+// -ldflags "-X <module>/cmd.Version=<tag>"; a plain `go build` or `go install` keeps "dev",
+// which `rivex update` refuses to replace (Feature #231).
+var Version = "dev"
 
 // NewRootCmd returns the root Cobra command for the rivex CLI.
 func NewRootCmd() *cobra.Command {
@@ -24,5 +25,6 @@ func NewRootCmd() *cobra.Command {
 	root.PersistentFlags().Duration("timeout", 30*time.Second, "request timeout for API calls")
 	root.AddCommand(newHardenCmd())
 	root.AddCommand(newCICmd())
+	root.AddCommand(newUpdateCmd())
 	return root
 }

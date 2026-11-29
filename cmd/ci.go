@@ -14,6 +14,9 @@ import (
 // No git clone, no `go install` (F64). Release asset names carry no version, so
 // releases/latest/download always resolves.
 //
+// Feature #230: CI detection turns build verification off, so the hardening line is unchanged; a
+// comment under it shows how to turn it on.
+//
 // Coupling note: the snippets reference `rivex harden Dockerfile -o Dockerfile.hardened` and
 // rely on harden reading the key from RIVEX_API_KEY. If either changes, these snippet strings
 // must be updated in lockstep.
@@ -24,6 +27,7 @@ const gitlabSnippet = `rivex-harden:
     - grep ' rivex_linux_amd64$' checksums.txt | sha256sum -c -
     - chmod +x rivex_linux_amd64 && mv rivex_linux_amd64 rivex
     - ./rivex harden Dockerfile -o Dockerfile.hardened --api-url https://api.rivexsecurity.com
+    # In CI the build is not verified. To build it in the sandbox, which uses one of your monthly verified builds, add: --verify-build --build-context .
   # Set RIVEX_API_KEY in Settings > CI/CD > Variables (masked)
 `
 
@@ -38,6 +42,7 @@ const jenkinsSnippet = `stage('Rivex Harden') {
                 grep ' rivex_linux_amd64$' checksums.txt | sha256sum -c -
                 chmod +x rivex_linux_amd64 && mv rivex_linux_amd64 rivex
                 ./rivex harden Dockerfile -o Dockerfile.hardened --api-url https://api.rivexsecurity.com
+                # In CI the build is not verified. To build it in the sandbox, which uses one of your monthly verified builds, add: --verify-build --build-context .
             '''
         }
     }
@@ -49,6 +54,7 @@ const azureSnippet = `- script: |
     grep ' rivex_linux_amd64$' checksums.txt | sha256sum -c -
     chmod +x rivex_linux_amd64 && mv rivex_linux_amd64 rivex
     ./rivex harden Dockerfile -o Dockerfile.hardened --api-url https://api.rivexsecurity.com
+    # In CI the build is not verified. To build it in the sandbox, which uses one of your monthly verified builds, add: --verify-build --build-context .
   displayName: 'Rivex Harden'
   env:
     RIVEX_API_KEY: $(RIVEX_API_KEY) # secret variables reach a script only through env
@@ -65,6 +71,7 @@ const bitbucketSnippet = `pipelines:
           - grep ' rivex_linux_amd64$' checksums.txt | sha256sum -c -
           - chmod +x rivex_linux_amd64 && mv rivex_linux_amd64 rivex
           - ./rivex harden Dockerfile -o Dockerfile.hardened --api-url https://api.rivexsecurity.com
+          # In CI the build is not verified. To build it in the sandbox, which uses one of your monthly verified builds, add: --verify-build --build-context .
         # Set RIVEX_API_KEY in Repository Settings > Repository variables
 `
 

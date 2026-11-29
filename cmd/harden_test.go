@@ -342,7 +342,7 @@ func TestB8_B14_ReadsFileAndPostsJSON(t *testing.T) {
 	if !strings.Contains(gotContentType, "application/json") {
 		t.Errorf("Content-Type = %q, want application/json", gotContentType)
 	}
-	var reqBody map[string]string
+	var reqBody map[string]interface{} // #230: the body also carries the verify_build bool
 	if err := json.Unmarshal([]byte(gotBody), &reqBody); err != nil {
 		t.Fatalf("request body is not valid JSON: %v — body: %q", err, gotBody)
 	}
@@ -381,7 +381,7 @@ func TestB9_StdinRead_DashArg(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	var reqBody map[string]string
+	var reqBody map[string]interface{} // #230: the body also carries the verify_build bool
 	if err := json.Unmarshal([]byte(gotBody), &reqBody); err != nil {
 		t.Fatalf("request body not valid JSON: %v", err)
 	}
@@ -973,6 +973,7 @@ func TestB41_GoMod_NoNewRequireLines(t *testing.T) {
 		"rivex.dev/engine":                     true,
 		"github.com/spf13/pflag":               true, // cobra transitive dep
 		"github.com/inconshreveable/mousetrap": true, // cobra on Windows
+		"github.com/moby/patternmatcher":       true, // #228: Docker's .dockerignore matcher (Apache-2.0)
 	}
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
